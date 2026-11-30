@@ -18,8 +18,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-#include "stm32f4xx_hal_gpio.h"
-#include "stm32f4xx_hal_tim.h"
+#include "spi.h"
 #include "tim.h"
 #include "gpio.h"
 
@@ -90,6 +89,7 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_TIM11_Init();
+  MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
   pwm_init(&pwm, htim11.Init.Period);
   HAL_TIM_Base_Start_IT(&htim11);

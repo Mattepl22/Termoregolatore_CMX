@@ -90,7 +90,6 @@ int main(void)
   MX_GPIO_Init();
   MX_TIM11_Init();
   MX_SPI1_Init();
-  
   /* USER CODE BEGIN 2 */
   pwm_init(&pwm, htim11.Init.Period);
   HAL_TIM_Base_Start_IT(&htim11);
