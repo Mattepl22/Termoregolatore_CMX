@@ -2,10 +2,27 @@
 #define MAX31855_H
 
 #include "stdint.h"
+#include "stdbool.h"
 #include "stm32f411xe.h"
 #include "stm32f4xx_hal.h"
 #include "stm32f4xx_hal_def.h"
 #include "stm32f4xx_hal_spi.h"
+#include <stdint.h>
+
+#define NO_FAULT                0
+#define FAULT                   1
+#define SCV_FAULT               FAULT
+#define SCG_FAULT               FAULT
+#define OC_FAULT                FAULT
+
+typedef enum
+{
+    POWER_UP,
+    IDLE,
+    READING,
+    FAULTED,
+    TIMEOUT
+} max31855_state_t;
 
 typedef struct
 {
@@ -15,15 +32,29 @@ typedef struct
 
 typedef struct
 {
+    int16_t tc_temperature;
+    bool reserved;
+    bool fault;
+    int16_t j_temperature;
+    bool reserved1;
+    bool scv_fault;
+    bool scg_fault;
+    bool oc_fault;
+} max31855_data_t;
+
+typedef struct
+{
     SPI_HandleTypeDef *hspi;        /* SPI handler */
     GPIO_cs_t *CS_pin;              /* CS pin data */
-    uint16_t data[2];               /* Received data */
+    max31855_data_t *data;           /* Received data */
     uint32_t timeout;               /* Transmission timeout */
     uint32_t last_read;             /* Last time read */
+    max31855_state_t status;        /* Sensor status */
+
 } max31855_t;
 
-void max31855_init(max31855_t *m, SPI_HandleTypeDef *hspi, GPIO_cs_t *cs_pin, uint16_t *data, uint32_t timeout);
+void max31855_init(max31855_t *m, SPI_HandleTypeDef *hspi, GPIO_cs_t *cs_pin, uint32_t timeout);
 
-HAL_StatusTypeDef max31855_read(max31855_t *m);
+max31855_state_t max31855_read(max31855_t *m);
 
 #endif

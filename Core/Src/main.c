@@ -25,6 +25,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "pwm.h"
+#include "max31855.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/

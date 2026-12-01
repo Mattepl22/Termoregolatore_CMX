@@ -66,6 +66,15 @@ list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 # Add linked libraries
 target_link_libraries(${CMAKE_PROJECT_NAME}
     stm32cubemx
-
+    
     # Add user defined libraries
+    rdimon
 )
+
+# Semihosting
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE 
+    --specs=rdimon.specs
+)
+
+# Escludi syscalls.c di CubeMX (va in conflitto con rdimon)
+set_source_files_properties(Core/Src/syscalls.c PROPERTIES HEADER_FILE_ONLY TRUE)
