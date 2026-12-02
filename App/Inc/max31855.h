@@ -53,8 +53,8 @@ typedef struct
 
 } max31855_t;
 
-void max31855_init(max31855_t *m, SPI_HandleTypeDef *hspi, GPIO_cs_t *cs_pin, uint32_t timeout);
+void max31855_init(volatile max31855_t *m, SPI_HandleTypeDef *hspi, GPIO_cs_t *cs_pin, uint32_t timeout);
 
-max31855_state_t max31855_read(max31855_t *m);
+max31855_state_t max31855_read(volatile max31855_t *m);
 
 #endif

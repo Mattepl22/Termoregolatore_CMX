@@ -1,6 +1,7 @@
 #include "max31855.h"
 #include "stm32f4xx_hal.h"
 #include "stm32f4xx_hal_def.h"
+#include "stm32f4xx_hal_gpio.h"
 #include "stm32f4xx_hal_spi.h"
 
 #include "stdio.h"
@@ -24,7 +25,7 @@ extern void initialise_monitor_handles(void);
  *
  * @note            - none
  **********************************************************************************/
-void max31855_init(max31855_t *m, SPI_HandleTypeDef *hspi, GPIO_cs_t *cs_pin, uint32_t timeout)
+void max31855_init(volatile max31855_t *m, SPI_HandleTypeDef *hspi, GPIO_cs_t *cs_pin, uint32_t timeout)
 {
     m->hspi = hspi;
     m->CS_pin = cs_pin;
@@ -43,9 +44,9 @@ void max31855_init(max31855_t *m, SPI_HandleTypeDef *hspi, GPIO_cs_t *cs_pin, ui
     m->status = POWER_UP;
 }
 
-max31855_state_t max31855_read(max31855_t *m)
+max31855_state_t max31855_read(volatile max31855_t *m)
 {
-    initialise_monitor_handles();
+//    initialise_monitor_handles();
 
     static uint16_t data[2] = {0};
     HAL_StatusTypeDef r_status;
@@ -63,8 +64,11 @@ max31855_state_t max31855_read(max31855_t *m)
     {
         m->status = READING;
 
+        HAL_GPIO_WritePin(m->CS_pin->GPIOx, m->CS_pin->GPIO_Pin, GPIO_PIN_RESET);
+
         r_status = HAL_SPI_Receive(m->hspi, (uint8_t *)data, 2, m->timeout);
 
+        HAL_GPIO_WritePin(m->CS_pin->GPIOx, m->CS_pin->GPIO_Pin, GPIO_PIN_SET);
         // Controllo lo stato della comunicazione
         if (r_status == HAL_ERROR)
         {
@@ -81,9 +85,12 @@ max31855_state_t max31855_read(max31855_t *m)
             m->status = IDLE;
         }
     }
+    
+    uint16_t isolato = (data[0] >> 2);
+    float temperature1 = ((float)((int16_t)(isolato << 2) >> 2) * 0.25);
 
-    printf("Dato 0: %u\n", data[0]);
-    printf("Dato 0: %u\n", data[1]);
+    isolato = (data[1] >> 2);
+    float temperature2 = ((float)((int16_t)(isolato << 2) >> 4) * 0.0625);
 
     return IDLE;
 }

@@ -47,6 +47,12 @@
 
 /* USER CODE BEGIN PV */
 volatile Pwm_t pwm;
+volatile max31855_t th_sensor;
+GPIO_cs_t cs_pin = 
+{
+  .GPIOx = SPI_CS_GPIO_Port,
+  .GPIO_Pin = SPI_CS_Pin
+};
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -95,6 +101,7 @@ int main(void)
   pwm_init(&pwm, htim11.Init.Period);
   HAL_TIM_Base_Start_IT(&htim11);
   pwm_set_new_duty(&pwm, 50);
+  max31855_init(&th_sensor, &hspi1, &cs_pin, 5000);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -110,6 +117,7 @@ int main(void)
 
     HAL_GPIO_WritePin(Led_GPIO_Port, Led_Pin, led_state);
 
+    max31855_read(&th_sensor);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
