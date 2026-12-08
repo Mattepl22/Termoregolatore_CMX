@@ -19,6 +19,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "spi.h"
+#include "stm32f4xx_hal.h"
 #include "tim.h"
 #include "gpio.h"
 
@@ -35,7 +36,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define MS_READ_FREQ          1000
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -98,10 +99,12 @@ int main(void)
   MX_TIM11_Init();
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
+  uint32_t last_update = 0;
+
   pwm_init(&pwm, htim11.Init.Period);
   HAL_TIM_Base_Start_IT(&htim11);
   pwm_set_new_duty(&pwm, 50);
-  max31855_init(&th_sensor, &hspi1, &cs_pin, 5000);
+  max31855_init(&th_sensor, &hspi1, &cs_pin, 1000);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -117,7 +120,15 @@ int main(void)
 
     HAL_GPIO_WritePin(Led_GPIO_Port, Led_Pin, led_state);
 
-    max31855_read(&th_sensor);
+    if (HAL_GetTick() - last_update > MS_READ_FREQ)
+    {
+      max31855_read(&th_sensor);
+      uint16_t status_word = max31855_get_status(&th_sensor);
+      uint16_t failed_read_num = max31855_get_failed_read(&th_sensor);
+
+      last_update = HAL_GetTick();
+    }
+
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
