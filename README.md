@@ -14,8 +14,8 @@ Può lavorare in due modi:
 | Fase | Contenuto | Stato |
 |---|---|---|
 | 1 | Uscita a tempo proporzionale (GPIO + timer) | ✅ Completata |
-| 2 | Lettura termocoppia con MAX31855 (SPI) e diagnostica sonda | ⏳ Prossima |
-| 3 | Regolazione PID con anti-windup e profilo rampa/mantenimento | Da fare |
+| 2 | Lettura termocoppia con MAX31855 (SPI) e diagnostica sonda | ✅ Completata |
+| 3 | Regolazione PID con anti-windup e profilo rampa/mantenimento | ⏳ Prossima |
 | 4 | Modbus RTU slave su USART + RS-485 | Da fare |
 
 ---
@@ -27,8 +27,9 @@ Può lavorare in due modi:
 | Scheda | WeAct "Black Pill" con STM32F411CEU6 (Cortex-M4F, 512 KB flash, 128 KB RAM) |
 | Clock | HSE 25 MHz → PLL → SYSCLK 96 MHz |
 | Uscita (Fase 1) | LED di bordo su PC13, attivo basso |
+| Sensore (Fase 2) | Modulo MAX31855K + termocoppia tipo K su SPI1: SCK PA5, MISO PA6, CS PA4 (GPIO) |
 | Programmazione/debug | ST-Link via SWD |
-| Previsti | Modulo MAX31855K + termocoppia tipo K, SSR, resistenza 12 V, transceiver RS-485 |
+| Previsti | SSR, resistenza 12 V, transceiver RS-485 |
 
 Il progetto usa solo bassa tensione.
 
@@ -45,17 +46,17 @@ Il codice è diviso in due livelli:
 
 ```
 Termoregolatore_CMX/
-├── Core/          Codice generato da CubeMX: clock, GPIO, TIM11, interrupt
+├── Core/          Codice generato da CubeMX: clock, GPIO, TIM11, SPI1, interrupt
 ├── Drivers/       HAL ST e CMSIS
 ├── App/
 │   ├── Inc/       Interfacce dei moduli applicativi
-│   └── Src/       Moduli applicativi (pwm.c)
+│   └── Src/       Moduli applicativi (pwm.c, max31855.c)
 ├── CMakeLists.txt
 └── Termoregolatore_CMX.ioc   Configurazione CubeMX
 ```
 
 - **Core** contiene solo configurazione hardware generata da CubeMX. Il codice applicativo sta esclusivamente nei blocchi `USER CODE`, così il progetto si può rigenerare senza perdere modifiche.
-- **App** contiene la logica applicativa. I moduli **non dipendono dall'hardware**: ricevono i dati in ingresso (per esempio il valore del contatore) e restituiscono decisioni. Il collegamento con le periferiche avviene in `main.c` e negli interrupt handler.
+- **App** contiene la logica applicativa. I moduli **non dipendono dall'hardware**: ricevono i dati in ingresso (per esempio il valore del contatore) e restituiscono decisioni. Il collegamento con le periferiche avviene in `main.c` e negli interrupt handler. Fa eccezione il driver del MAX31855, che usa direttamente la HAL per SPI e GPIO: anche lì però l'accesso all'hardware è isolato in un solo punto, e la logica (decodifica e stato) sta in funzioni separate che ricevono i dati come parametri.
 
 ---
 
@@ -171,19 +172,128 @@ L'istanza PWM è condivisa tra ciclo principale e interrupt, quindi è dichiarat
 
 ---
 
-## Fasi successive
+## Fase 2 — Lettura della temperatura
 
-**Fase 2 — Lettura della temperatura.** Termocoppia tipo K con convertitore MAX31855K su SPI: il chip compensa il giunto freddo e rileva i guasti della sonda (sonda aperta, corto verso GND, corto verso VCC). Il driver è diviso in una funzione pura di decodifica dei 32 bit, testabile su PC, e una funzione di lettura che gestisce CS e SPI.
+### Obiettivo
+
+Leggere la temperatura della termocoppia tramite il convertitore MAX31855K, rilevare i guasti della sonda e renderli disponibili al resto del firmware in una forma semplice da interrogare. Il MAX31855 compensa il giunto freddo e converte il segnale sul chip: il microcontrollore deve solo leggere un frame da 32 bit via SPI e decodificarlo.
+
+Lo scopo della fase è verificare la comunicazione con il sensore e ottenere valori plausibili. Le reazioni ai guasti (spegnimento dell'uscita, ripartenza con Start) arriveranno con la regolazione, nella Fase 3.
+
+### Requisiti
+
+1. Leggere temperatura della termocoppia e del giunto freddo dal frame da 32 bit.
+2. Rilevare i guasti segnalati dal chip: sonda aperta, corto verso GND, corto verso VCC.
+3. Rilevare i guasti che il chip non può segnalare: errore e timeout della comunicazione SPI.
+4. Lettura non bloccante: il ciclo principale non resta mai fermo ad aspettare.
+5. Rispettare i tempi del datasheet: 200 ms dopo l'accensione prima del primo dato valido, conversione fino a 100 ms.
+6. Driver multi-istanza: tutto ciò che riguarda un sensore sta nella sua struttura.
+
+### Configurazione SPI
+
+| Parametro | Valore | Motivo |
+|---|---|---|
+| Periferica | SPI1, master, full-duplex | Il MAX31855 trasmette soltanto e MOSI non serve, ma come master la modalità in sola ricezione (RXONLY) è sconsigliata |
+| Dimensione frame | 16 bit | I 32 bit arrivano come due frame da 16 bit sotto un unico CS basso |
+| CPOL / CPHA | 0 / primo fronte | Modo SPI richiesto dal MAX31855 |
+| Clock | APB2 96 MHz / 32 = 3 MHz | Sotto il massimo di 5 MHz del MAX31855 |
+| CS | GPIO software (PA4) | Fa parte del protocollo del dispositivo, non della periferica SPI |
+
+### Scelte di progetto
+
+**Struttura a istanza.** Ogni sensore è una struttura che contiene il puntatore all'handle SPI, il pin di CS, il buffer dei dati grezzi, le temperature, il tempo dell'ultima lettura, la status word e il contatore delle letture fallite. Le funzioni ricevono un puntatore all'istanza, come gli handle della HAL. Nessuna variabile `static` condivisa tra istanze.
+
+**Tre passi separati.** La lettura è divisa in tre responsabilità:
+
+1. **trasferimento**: CS basso, `HAL_SPI_Receive`, CS alto. È l'unica parte che tocca l'hardware;
+2. **decodifica**: dai dati grezzi ricava le due temperature e i flag di guasto della sonda. Non conosce il formato della status word;
+3. **aggiornamento dello stato**: un solo punto compone la status word a partire dall'esito della SPI e dai flag di guasto.
+
+Così le regole su come si forma lo stato stanno in un posto solo, e decodifica e stato ricevono i dati come parametri invece di andarseli a prendere.
+
+**Status word a bit.** Come le word di diagnostica dei sensori da campo nel mondo PLC, la status word espone tutto e lascia a chi la usa la decisione su cosa farne.
+
+| Bit | Significato |
+|---|---|
+| 0–2 | Stato del modulo (valore): IDLE, POWER_UP, READING, ERROR |
+| 3 | Errore SPI (`HAL_ERROR`) |
+| 4 | Timeout SPI (`HAL_TIMEOUT`) |
+| 5 | Guasto della sonda (bit riassuntivo del chip) |
+| 6 | Corto verso VCC |
+| 7 | Corto verso GND |
+| 8 | Sonda aperta |
+
+Con un errore SPI (bit 3 o 4) i bit della sonda non sono affidabili: il frame non è stato letto, quindi il loro contenuto è irrilevante. Chi legge la word deve controllare prima i bit della comunicazione.
+
+**Lettura fallita.** Resta l'ultima temperatura valida e si incrementa un contatore di letture fallite **consecutive**, che si azzera alla prima lettura buona. Lo stato si ripristina da solo alla prima lettura corretta: il blocco dell'uscita fino alla pressione di Start sarà gestito dalla regolazione, non dal driver.
+
+**Campionamento.** La frequenza di lettura la decide l'applicazione (oggi una lettura al secondo nel `main`). Il driver impone solo i vincoli del datasheet: attesa di 200 ms dopo l'accensione (stato POWER_UP) e almeno 100 ms tra due letture. I tempi si confrontano con `HAL_GetTick() - t_last_read`, che resta corretto anche quando il contatore dei millisecondi torna a zero.
+
+**Timeout SPI di 2 ms.** A 3 MHz i 32 bit richiedono circa 10,7 µs. Il timeout della HAL però si conta in tick da 1 ms: la funzione salva il tick di partenza e dichiara il timeout quando la differenza raggiunge il valore impostato. Se il tick scatta subito dopo l'inizio della chiamata, con un timeout di 1 ms il trasferimento potrebbe avere solo pochi microsecondi reali. Con 2 ms il tempo reale garantito è almeno 1 ms.
+
+**Niente `volatile` sulla struttura.** L'istanza del sensore è usata solo dal ciclo principale, nessun interrupt la modifica. `volatile` andrà aggiunto ai soli campi condivisi con un'ISR quando si passerà alla lettura a interrupt o DMA.
+
+### Interfaccia del modulo MAX31855
+
+| Funzione | Ruolo |
+|---|---|
+| `max31855_init` | Inizializza l'istanza (SPI, CS, timeout); stato iniziale POWER_UP |
+| `max31855_read` | Se i tempi lo consentono legge il frame, decodifica e aggiorna lo stato |
+| `max31855_get_tcTemperature` | Restituisce l'ultima temperatura valida della termocoppia |
+| `max31855_get_jTemperature` | Restituisce l'ultima temperatura valida del giunto freddo |
+| `max31855_get_status` | Restituisce la status word |
+| `max31855_get_failed_read` | Restituisce il numero di letture fallite consecutive |
+
+### Flusso di esecuzione
+
+```
+Avvio
+ └─ ... (come Fase 1) → SPI1
+ └─ max31855_init (stato POWER_UP)
+
+Ciclo principale (non bloccante)
+ └─ ogni MS_READ_FREQ ms (oggi 1 s)
+     └─ max31855_read
+         ├─ POWER_UP e meno di 200 ms dall'avvio → esce subito
+         ├─ meno di 100 ms dall'ultima lettura → nessun trasferimento
+         └─ trasferimento → decodifica → aggiornamento dello stato
+     └─ get_status, get_failed_read, getter delle temperature
+```
+
+### Verifica
+
+| # | Criterio | Metodo | Esito |
+|---|---|---|---|
+| 1 | La temperatura della termocoppia è coerente con il termostato di casa (entro qualche °C) e segue il riscaldamento e il raffreddamento della sonda | Confronto a temperatura ambiente, sonda scaldata con la mano e lasciata raffreddare | ✅ |
+| 2 | Con la sonda scollegata si accendono i bit di sonda aperta e di guasto della sonda | Termocoppia scollegata, lettura della status word | ✅ |
+| 3 | Lettura non bloccante, separata in trasferimento, decodifica e aggiornamento dello stato | Analisi del codice | ✅ |
+| 4 | Errori SPI (errore e timeout) e contatore delle letture fallite | Da verificare con test sul PC | ⏳ |
+
+### Problemi incontrati e soluzioni
+
+- **Temperatura del giunto freddo errata.** Nel frame i 12 bit del giunto freddo occupano D15–D4: il valore va spostato di 4 bit, non di 2 come la temperatura della termocoppia (D31–D18).
+- **Verificare la comunicazione senza strumenti.** Senza analizzatore logico, la correttezza del frame è stata verificata con valori prevedibili: il bit di sonda aperta (in fondo al frame) e la temperatura della termocoppia (in cima) si comportano come previsto, quindi il frame arriva intero e allineato.
+- **`volatile` messo dappertutto.** Inizialmente struttura e parametri delle funzioni erano `volatile`. In realtà serve solo per variabili usate da più contesti (main e ISR) o modificate dall'hardware, e non rende atomico nulla. I registri delle periferiche sono già `volatile` nelle definizioni CMSIS (`__IO`).
+- **Logica intrecciata con l'hardware.** La prima versione faceva trasferimento, decodifica e stato in un'unica funzione. Separare i tre passi ha reso la logica testabile e pronta per una futura lettura a interrupt o DMA, dove cambierà solo il trasferimento.
+
+### Limiti noti
+
+- Gli errori SPI non sono stati provocati sull'hardware: i rami di errore e il contatore sono da verificare con test sul PC.
+- Le funzioni di decodifica e di stato sono `static` (private al modulo): per testarle sul PC va scelto come renderle raggiungibili.
+
+---
+
+## Fasi successive
 
 **Fase 3 — Regolazione.** PID con anti-windup e profilo di cottura a rampa e mantenimento, provato prima contro un modello simulato del forno.
 
-**Fase 4 — Comunicazione.** Stack Modbus RTU slave scritto da zero sopra la USART, su RS-485, verificato con un master simulato da PC (mbpoll, pymodbus).
+**Fase 4 — Comunicazione.** Modbus RTU slave su USART e RS-485, realizzato con una libreria esistente, verificato con un master simulato da PC (mbpoll, pymodbus).
 
 ---
 
 ## Riferimenti
 
-- ST RM0383 — Reference manual STM32F411xC/E (RCC, timer TIM9–TIM11, Debug support)
+- ST RM0383 — Reference manual STM32F411xC/E (RCC, timer TIM9–TIM11, SPI, Debug support)
 - ST UM1725 — Description of STM32F4 HAL and low-layer drivers
 - Datasheet STM32F411xC/E
 - Omega — Principio del controllo a tempo proporzionale

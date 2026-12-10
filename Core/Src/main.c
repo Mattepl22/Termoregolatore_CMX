@@ -36,7 +36,8 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define MS_READ_FREQ          1000
+#define MS_READ_FREQ              1000
+#define MS_SPI_READ_TIMEOUT       2
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -48,7 +49,7 @@
 
 /* USER CODE BEGIN PV */
 volatile Pwm_t pwm;
-volatile max31855_t th_sensor;
+max31855_t th_sensor;
 GPIO_cs_t cs_pin = 
 {
   .GPIOx = SPI_CS_GPIO_Port,
@@ -104,7 +105,7 @@ int main(void)
   pwm_init(&pwm, htim11.Init.Period);
   HAL_TIM_Base_Start_IT(&htim11);
   pwm_set_new_duty(&pwm, 50);
-  max31855_init(&th_sensor, &hspi1, &cs_pin, 1000);
+  max31855_init(&th_sensor, &hspi1, &cs_pin, MS_SPI_READ_TIMEOUT);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -124,7 +125,7 @@ int main(void)
     {
       max31855_read(&th_sensor);
       uint16_t status_word = max31855_get_status(&th_sensor);
-      uint16_t failed_read_num = max31855_get_failed_read(&th_sensor);
+      uint8_t failed_read_num = max31855_get_failed_read(&th_sensor);
 
       last_update = HAL_GetTick();
     }
