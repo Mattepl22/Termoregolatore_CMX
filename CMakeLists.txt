@@ -47,6 +47,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
     App/Src/pwm.c
     App/Src/max31855.c
+    App/Src/pid.c
 )
 
 # Add include paths
