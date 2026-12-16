@@ -40,8 +40,8 @@ void pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t sample_
 
     // Other stuct params
     p->lastTime = HAL_GetTick();
-    p->input = 0;
-    p->output = 0;
+    p->input = 0.0;
+    p->output = 0.0;
 }
 
 /*
@@ -135,3 +135,35 @@ pid_state_t pid_upd_sample_time(pid_t *p, uint32_t sample_time_ms)
 
     return IDLE;
 }
+
+/*
+   ================================================================================
+                            Compute
+   ================================================================================
+ */
+
+ float pid_compute(pid_t *p)
+ {
+    uint32_t now = HAL_GetTick();
+
+    if (now - p->lastTime > p->pid_param.sample_time_ms)
+    {
+        // Calcolo gli errori da usare poi nei calcoli
+        float error = p->pid_param.setpoint - p->input;
+        p->pid_err.summ_err += error;
+        float deriv_err = (error - p->pid_err.last_err);
+
+        // Calcolo l'output
+        float p_value = p->pid_param.kp * error;
+        float i_value = p->pid_param.ki * p->pid_err.summ_err;
+        float d_value = p->pid_param.kd * deriv_err;
+
+        p->output = p_value + i_value + d_value;
+
+        // Update dei valori da storicizzare
+        p->pid_err.last_err = error;
+        p->lastTime = now;
+    }
+
+    return p->output;
+ }

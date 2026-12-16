@@ -43,5 +43,8 @@ void pid_upd_ki(pid_t *p, float ki);
 void pid_upd_kd(pid_t *p, float kd);
 pid_state_t pid_upd_sample_time(pid_t *p, uint32_t sample_time_ms);
 
+// Compute
+float pid_compute(pid_t *p);
+
 
 #endif
