@@ -21,13 +21,13 @@ typedef struct
 typedef struct
 {
     float summ_err;
-    float last_err;
-} pid_err_t;
+    float last_in;
+} pid_calc_t;
 
 typedef struct
 {
     pid_param_t pid_param;
-    pid_err_t pid_err;
+    pid_calc_t pid_calc;
     pid_state_t pid_state;
     uint32_t lastTime;
     float input;
@@ -35,7 +35,7 @@ typedef struct
 } pid_t;
 
 // Init
-void pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t sample_time_ms);
+pid_state_t pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t sample_time_ms);
 
 // Update functions
 void pid_upd_kp(pid_t *p, float kp);

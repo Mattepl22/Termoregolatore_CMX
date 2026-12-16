@@ -16,12 +16,14 @@
  * @param[in]       - Value of kd parameter
  * @param[in]       - Desired sample time
  *
- * @return          - none
+ * @return          - Initialization result
  *
  * @note            - none
  **********************************************************************************/
-void pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t sample_time_ms)
+pid_state_t pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t sample_time_ms)
 {
+    if (sample_time_ms <= 0) return SAMPLE_TIM_ERROR;
+
     float sample_time_s = (float)sample_time_ms / MS_TO_S;
 
     // Params struct
@@ -32,8 +34,8 @@ void pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t sample_
     p->pid_param.sample_time_ms = sample_time_ms;
 
     // Errors struct
-    p->pid_err.last_err = 0;
-    p->pid_err.summ_err = 0;
+    p->pid_calc.last_in = 0;
+    p->pid_calc.summ_err = 0;
 
     // State struct
     p->pid_state = IDLE;
@@ -42,6 +44,8 @@ void pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t sample_
     p->lastTime = HAL_GetTick();
     p->input = 0.0;
     p->output = 0.0;
+
+    return IDLE;
 }
 
 /*
@@ -125,7 +129,7 @@ void pid_upd_kd(pid_t *p, float kd)
  **********************************************************************************/
 pid_state_t pid_upd_sample_time(pid_t *p, uint32_t sample_time_ms)
 {
-    if (sample_time_ms < 0) return SAMPLE_TIM_ERROR;
+    if (sample_time_ms <= 0) return SAMPLE_TIM_ERROR;
 
     float ratio = (float)sample_time_ms / (float) p->pid_param.sample_time_ms;
 
@@ -150,18 +154,18 @@ pid_state_t pid_upd_sample_time(pid_t *p, uint32_t sample_time_ms)
     {
         // Calcolo gli errori da usare poi nei calcoli
         float error = p->pid_param.setpoint - p->input;
-        p->pid_err.summ_err += error;
-        float deriv_err = (error - p->pid_err.last_err);
+        p->pid_calc.summ_err += error;
+        float deriv_in = (error - p->pid_calc.last_in);
 
         // Calcolo l'output
         float p_value = p->pid_param.kp * error;
-        float i_value = p->pid_param.ki * p->pid_err.summ_err;
-        float d_value = p->pid_param.kd * deriv_err;
+        float i_value = p->pid_param.ki * p->pid_calc.summ_err;
+        float d_value = p->pid_param.kd * deriv_in;
 
         p->output = p_value + i_value + d_value;
 
         // Update dei valori da storicizzare
-        p->pid_err.last_err = error;
+        p->pid_calc.last_in = deriv_in;
         p->lastTime = now;
     }
 
