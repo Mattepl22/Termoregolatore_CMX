@@ -4,6 +4,13 @@
 
 #define MS_TO_S             1000.0f
 
+static void check_limit(float *value, const float max_val, const float min_val)
+{
+    if (*value > max_val) *value = max_val;
+    else if (*value < min_val) *value = min_val;
+}
+
+
 /**********************************************************************************
  * @fn              - pid_init
  *
@@ -20,8 +27,9 @@
  *
  * @note            - none
  **********************************************************************************/
-pid_state_t pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t sample_time_ms)
+pid_state_t pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t sample_time_ms, bool direction)
 {
+    if (kp < 0 || ki < 0 || kd < 0) return INVALID_CONST_VAL;
     if (sample_time_ms <= 0) return SAMPLE_TIM_ERROR;
 
     float sample_time_s = (float)sample_time_ms / MS_TO_S;
@@ -31,11 +39,21 @@ pid_state_t pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t 
     p->pid_param.kp = kp;
     p->pid_param.ki = ki * sample_time_s;
     p->pid_param.kd = kd / sample_time_s;
+    
+    if (direction == REVERSE) 
+    {
+        p->pid_param.kp = (0 - p->pid_param.kp);
+        p->pid_param.ki = (0 - p->pid_param.ki);
+        p->pid_param.kd = (0 - p->pid_param.kd);
+    }
+
     p->pid_param.sample_time_ms = sample_time_ms;
+    p->pid_param.out_min = 0.0;
+    p->pid_param.out_max = 100.0;
 
     // Errors struct
     p->pid_calc.last_in = 0;
-    p->pid_calc.summ_err = 0;
+    p->pid_calc.i_term = 0;
 
     // State struct
     p->pid_state = IDLE;
@@ -44,6 +62,8 @@ pid_state_t pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t 
     p->lastTime = HAL_GetTick();
     p->input = 0.0;
     p->output = 0.0;
+    p->mode = MAN_MODE;
+    p->direction = direction;
 
     return IDLE;
 }
@@ -140,34 +160,90 @@ pid_state_t pid_upd_sample_time(pid_t *p, uint32_t sample_time_ms)
     return IDLE;
 }
 
+/**********************************************************************************
+ * @fn              - pid_set_output
+ *
+ * @brief           - Set output limit value
+ *
+ * @param[in]       - Pointer to the pid struct
+ * @param[in]       - Min output value
+ * @param[in]       - Max output value
+ * @param[in]       - 
+ *
+ * @return          - OK if the update goes well, OUTPUT_ERROR_VAL otherwise
+ *
+ * @note            - none
+ **********************************************************************************/
+ pid_state_t pid_set_output(pid_t *p, float out_min, float out_max)
+ {
+    if (out_min >= out_max) return OUTPUT_ERROR_VAL;
+    p->pid_param.out_min = out_min;
+    p->pid_param.out_max = out_max;
+
+    check_limit(&p->output, p->pid_param.out_max, p->pid_param.out_min);
+    check_limit(&p->pid_calc.i_term, p->pid_param.out_max, p->pid_param.out_min);    
+    
+    return IDLE;
+ }
+
+ /**********************************************************************************
+ * @fn              - pid_set_mode
+ *
+ * @brief           - Update pid mode
+ *
+ * @param[in]       - Pointer to the pid struct
+ * @param[in]       - Mode of the pid
+ * @param[in]       - 
+ * @param[in]       - 
+ *
+ * @return          - none
+ *
+ * @note            - none
+ **********************************************************************************/
+ void pid_set_mode(pid_t *p, bool mode)
+ {
+    bool new_mode = (mode == AUTO_MODE);
+    if (new_mode && !p->mode)
+    {
+        p->pid_calc.last_in = p->input;
+        p->pid_calc.i_term = p->output;
+        check_limit(&p->pid_calc.i_term, p->pid_param.out_max, p->pid_param.out_min);
+    }
+    p->mode = mode;
+ }
+
 /*
    ================================================================================
                             Compute
    ================================================================================
  */
+ 
 
- float pid_compute(pid_t *p)
+ void pid_compute(pid_t *p)
  {
+    if (p->mode != AUTO_MODE) return;
+
     uint32_t now = HAL_GetTick();
 
     if (now - p->lastTime > p->pid_param.sample_time_ms)
     {
         // Calcolo gli errori da usare poi nei calcoli
         float error = p->pid_param.setpoint - p->input;
-        p->pid_calc.summ_err += error;
+        p->pid_calc.i_term += (p->pid_param.ki * error);
+        
+        check_limit(&p->pid_calc.i_term, p->pid_param.out_max, p->pid_param.out_min);
         float deriv_in = (error - p->pid_calc.last_in);
 
         // Calcolo l'output
         float p_value = p->pid_param.kp * error;
-        float i_value = p->pid_param.ki * p->pid_calc.summ_err;
+        float i_value = p->pid_calc.i_term;
         float d_value = p->pid_param.kd * deriv_in;
 
         p->output = p_value + i_value + d_value;
+        check_limit(&p->output, p->pid_param.out_max, p->pid_param.out_min);
 
         // Update dei valori da storicizzare
         p->pid_calc.last_in = deriv_in;
         p->lastTime = now;
     }
-
-    return p->output;
  }

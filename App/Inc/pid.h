@@ -2,11 +2,19 @@
 #define PID_H
 
 #include <stdint.h>
+#include <stdbool.h>
 
+#define AUTO_MODE           1
+#define MAN_MODE            0
+
+#define DIRECT              AUTO_MODE
+#define REVERSE             MAN_MODE
 typedef enum
 {
     IDLE,
-    SAMPLE_TIM_ERROR
+    SAMPLE_TIM_ERROR,
+    OUTPUT_ERROR_VAL,
+    INVALID_CONST_VAL
 } pid_state_t;
 
 typedef struct
@@ -16,11 +24,13 @@ typedef struct
     float ki;
     float kd;
     uint32_t sample_time_ms;
+    float out_min;
+    float out_max;
 } pid_param_t;
 
 typedef struct
 {
-    float summ_err;
+    float i_term;
     float last_in;
 } pid_calc_t;
 
@@ -32,19 +42,23 @@ typedef struct
     uint32_t lastTime;
     float input;
     float output;
+    bool mode;
+    bool direction;
 } pid_t;
 
 // Init
-pid_state_t pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t sample_time_ms);
+pid_state_t pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t sample_time_ms, bool direction);
 
 // Update functions
 void pid_upd_kp(pid_t *p, float kp);
 void pid_upd_ki(pid_t *p, float ki);
 void pid_upd_kd(pid_t *p, float kd);
 pid_state_t pid_upd_sample_time(pid_t *p, uint32_t sample_time_ms);
+pid_state_t pid_set_output(pid_t *p, float out_min, float out_max);
+void pid_set_mode(pid_t *p, bool mode);
 
 // Compute
-float pid_compute(pid_t *p);
+void pid_compute(pid_t *p);
 
 
 #endif
