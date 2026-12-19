@@ -14,7 +14,8 @@ typedef enum
     IDLE,
     SAMPLE_TIM_ERROR,
     OUTPUT_ERROR_VAL,
-    INVALID_CONST_VAL
+    INVALID_CONST_VAL,
+    WRONG_MODE
 } pid_state_t;
 
 typedef struct
@@ -53,12 +54,17 @@ pid_state_t pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t 
 void pid_upd_kp(pid_t *p, float kp);
 void pid_upd_ki(pid_t *p, float ki);
 void pid_upd_kd(pid_t *p, float kd);
+void pid_upd_input(pid_t *p, float value);
 pid_state_t pid_upd_sample_time(pid_t *p, uint32_t sample_time_ms);
-pid_state_t pid_set_output(pid_t *p, float out_min, float out_max);
+pid_state_t pid_set_output_range(pid_t *p, float out_min, float out_max);
 void pid_set_mode(pid_t *p, bool mode);
+pid_state_t pid_set_output(pid_t *p, float value);
 
 // Compute
 void pid_compute(pid_t *p);
+
+// Get functions
+float pid_get_output(pid_t *p);
 
 
 #endif

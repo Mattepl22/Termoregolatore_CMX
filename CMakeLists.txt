@@ -75,6 +75,7 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 # Semihosting
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE 
     --specs=rdimon.specs
+    -u _printf_float
 )
 
 # Escludi syscalls.c di CubeMX (va in conflitto con rdimon)

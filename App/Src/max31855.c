@@ -57,7 +57,7 @@ static void update_read_fails(uint8_t *value, HAL_StatusTypeDef bus)
 {
     if ((bus == HAL_ERROR) || (bus == HAL_TIMEOUT))
     {
-        *value++;
+        (*value)++;
         *value %= 255;
         return;
     }
@@ -192,7 +192,7 @@ void max31855_read(max31855_t *m)
  *
  * @note            - none
  **********************************************************************************/
-float max31885_get_tcTemperature(max31855_t *m)
+float max31855_get_tcTemperature(max31855_t *m)
 {
     return m->data.tc_temperature;
 }

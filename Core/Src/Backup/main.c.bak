@@ -19,12 +19,15 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "spi.h"
+#include "stm32f4xx_hal.h"
 #include "tim.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "pwm.h"
+#include "max31855.h"
+#include "pid.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -34,7 +37,8 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define MS_READ_FREQ              1000
+#define MS_SPI_READ_TIMEOUT       2
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -46,6 +50,14 @@
 
 /* USER CODE BEGIN PV */
 volatile Pwm_t pwm;
+max31855_t th_sensor;
+GPIO_cs_t cs_pin = 
+{
+  .GPIOx = SPI_CS_GPIO_Port,
+  .GPIO_Pin = SPI_CS_Pin
+};
+
+pid_t r_pid;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -91,9 +103,13 @@ int main(void)
   MX_TIM11_Init();
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
+  uint32_t last_update = 0;
+
+  pid_init(&r_pid, 30.0, 1, 0, 0, 500, DIRECT);
   pwm_init(&pwm, htim11.Init.Period);
   HAL_TIM_Base_Start_IT(&htim11);
   pwm_set_new_duty(&pwm, 50);
+  max31855_init(&th_sensor, &hspi1, &cs_pin, MS_SPI_READ_TIMEOUT);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -108,6 +124,15 @@ int main(void)
      led_state = GPIO_PIN_SET;
 
     HAL_GPIO_WritePin(Led_GPIO_Port, Led_Pin, led_state);
+
+    if (HAL_GetTick() - last_update > MS_READ_FREQ)
+    {
+      max31855_read(&th_sensor);
+      uint16_t status_word = max31855_get_status(&th_sensor);
+      uint8_t failed_read_num = max31855_get_failed_read(&th_sensor);
+
+      last_update = HAL_GetTick();
+    }
 
     /* USER CODE END WHILE */
 

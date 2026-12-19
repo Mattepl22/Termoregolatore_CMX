@@ -160,6 +160,11 @@ pid_state_t pid_upd_sample_time(pid_t *p, uint32_t sample_time_ms)
     return IDLE;
 }
 
+void pid_upd_input(pid_t *p, float value)
+{
+    p->input = value;
+}
+
 /**********************************************************************************
  * @fn              - pid_set_output
  *
@@ -174,7 +179,7 @@ pid_state_t pid_upd_sample_time(pid_t *p, uint32_t sample_time_ms)
  *
  * @note            - none
  **********************************************************************************/
- pid_state_t pid_set_output(pid_t *p, float out_min, float out_max)
+ pid_state_t pid_set_output_range(pid_t *p, float out_min, float out_max)
  {
     if (out_min >= out_max) return OUTPUT_ERROR_VAL;
     p->pid_param.out_min = out_min;
@@ -212,6 +217,29 @@ pid_state_t pid_upd_sample_time(pid_t *p, uint32_t sample_time_ms)
     p->mode = mode;
  }
 
+ /**********************************************************************************
+ * @fn              - pid_set_output
+ *
+ * @brief           - Set the output value
+ *
+ * @param[in]       - Pointer to the pid struct
+ * @param[in]       - Value to set
+ * @param[in]       - 
+ * @param[in]       - 
+ *
+ * @return          - IDLE if the pid is in MAN_MODE, WRONG_MODE otherwise
+ *
+ * @note            - none
+ **********************************************************************************/
+ pid_state_t pid_set_output(pid_t *p, float value)
+ {
+    if (p->mode != MAN_MODE) return WRONG_MODE;
+
+    p->output = value;
+    return IDLE;
+
+ }
+
 /*
    ================================================================================
                             Compute
@@ -247,3 +275,14 @@ pid_state_t pid_upd_sample_time(pid_t *p, uint32_t sample_time_ms)
         p->lastTime = now;
     }
  }
+
+/*
+   ================================================================================
+                            Get functions
+   ================================================================================
+ */
+
+float pid_get_output(pid_t *p)
+{
+    return p->output;
+}
