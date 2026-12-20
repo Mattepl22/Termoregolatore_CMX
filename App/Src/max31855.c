@@ -57,8 +57,8 @@ static void update_read_fails(uint8_t *value, HAL_StatusTypeDef bus)
 {
     if ((bus == HAL_ERROR) || (bus == HAL_TIMEOUT))
     {
-        (*value)++;
-        *value %= 255;
+        
+        ((*value) < 255) ? (*value)++ : ((*value) = 255);
         return;
     }
     

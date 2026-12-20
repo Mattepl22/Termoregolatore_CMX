@@ -109,7 +109,7 @@ int main(void)
 
   uint32_t last_update = 0;
 
-  pid_init(&r_pid, 30.0, 7.0, 0.0, 0.0, 500, DIRECT);
+  pid_init(&r_pid, 30.0, 2.0, 3.0, 0.01, 0.0, 500, DIRECT);
   pid_set_mode(&r_pid, AUTO_MODE);
   pwm_init(&pwm, htim11.Init.Period);
   HAL_TIM_Base_Start_IT(&htim11);
@@ -126,18 +126,24 @@ int main(void)
 
       max31855_read(&th_sensor);
 
-      printf("Temperatura letta: %.2f\n", th_sensor.data.tc_temperature);
+      printf("Temperatura letta: %.2f, Termine integrale: %.2f, Uscita: %.2f\n", th_sensor.data.tc_temperature, 
+                                      r_pid.pid_calc.i_term, r_pid.output);
 
       uint16_t status_word = max31855_get_status(&th_sensor);
       uint8_t failed_read_num = max31855_get_failed_read(&th_sensor);
     
-      if ((((status_word >> 5) & 0b1) == true) || (failed_read_num > 4))
+      if ((status_word & 0x2) || (((status_word >> 5) & 0x1) == true) || (failed_read_num > 4))
       {
         pid_set_mode(&r_pid, MAN_MODE);
         pid_set_output(&r_pid, 0.0);
       }
       else
       {
+        if (r_pid.first_start)
+        {
+          pid_set_init_ramp_val(&r_pid, max31855_get_tcTemperature(&th_sensor));
+          r_pid.first_start = false;
+        } 
         pid_set_mode(&r_pid, AUTO_MODE);
       }
 

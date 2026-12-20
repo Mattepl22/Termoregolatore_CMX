@@ -3,6 +3,7 @@
 #include "stm32f4xx_hal.h"
 
 #define MS_TO_S             1000.0f
+#define MIN_TO_S            60.0f
 
 static void check_limit(float *value, const float max_val, const float min_val)
 {
@@ -10,7 +11,17 @@ static void check_limit(float *value, const float max_val, const float min_val)
     else if (*value < min_val) *value = min_val;
 }
 
+static float ramp_generator(pid_t *p)
+{
+    float g_sec = p->pid_ramp.g_min / MIN_TO_S;
 
+    float sp_delta = p->pid_param.setpoint - p->pid_ramp.sp_ramp;
+    
+    if (sp_delta > 0)
+        p->pid_ramp.sp_ramp += g_sec * ((float)p->pid_param.sample_time_ms / MS_TO_S);
+    else
+        p->pid_ramp.sp_ramp = p->pid_param.setpoint;
+}
 /**********************************************************************************
  * @fn              - pid_init
  *
@@ -27,7 +38,7 @@ static void check_limit(float *value, const float max_val, const float min_val)
  *
  * @note            - none
  **********************************************************************************/
-pid_state_t pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t sample_time_ms, bool direction)
+pid_state_t pid_init(pid_t *p, float sp, float ramp_g_min, float kp, float ki, float kd, uint32_t sample_time_ms, bool direction)
 {
     if (kp < 0 || ki < 0 || kd < 0) return INVALID_CONST_VAL;
     if (sample_time_ms <= 0) return SAMPLE_TIM_ERROR;
@@ -58,14 +69,23 @@ pid_state_t pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t 
     // State struct
     p->pid_state = IDLE;
 
+    // Ramp struct
+    p->pid_ramp.g_min = ramp_g_min;
+
     // Other stuct params
     p->lastTime = HAL_GetTick();
     p->input = 0.0;
     p->output = 0.0;
     p->mode = MAN_MODE;
     p->direction = direction;
+    p->first_start = true;
 
     return IDLE;
+}
+
+void pid_set_init_ramp_val(pid_t *p, float value)
+{
+    p->pid_ramp.sp_ramp = value;
 }
 
 /*
@@ -255,8 +275,9 @@ void pid_upd_input(pid_t *p, float value)
 
     if (now - p->lastTime > p->pid_param.sample_time_ms)
     {
+        ramp_generator(p);
         // Calcolo gli errori da usare poi nei calcoli
-        float error = p->pid_param.setpoint - p->input;
+        float error = p->pid_ramp.sp_ramp - p->input;
         p->pid_calc.i_term += (p->pid_param.ki * error);
         
         check_limit(&p->pid_calc.i_term, p->pid_param.out_max, p->pid_param.out_min);

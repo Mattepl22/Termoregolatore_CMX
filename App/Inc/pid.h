@@ -37,18 +37,27 @@ typedef struct
 
 typedef struct
 {
+    float sp_ramp;
+    float g_min;
+} pid_ramp_t;
+
+typedef struct
+{
     pid_param_t pid_param;
     pid_calc_t pid_calc;
     pid_state_t pid_state;
+    pid_ramp_t pid_ramp;
     uint32_t lastTime;
     float input;
     float output;
     bool mode;
+    bool first_start;
     bool direction;
 } pid_t;
 
 // Init
-pid_state_t pid_init(pid_t *p, float sp, float kp, float ki, float kd, uint32_t sample_time_ms, bool direction);
+pid_state_t pid_init(pid_t *p, float sp, float ramp_g_min, float kp, float ki, float kd, uint32_t sample_time_ms, bool direction);
+void pid_set_init_ramp_val(pid_t *p, float value);
 
 // Update functions
 void pid_upd_kp(pid_t *p, float kp);
