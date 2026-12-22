@@ -19,12 +19,14 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "spi.h"
-#include "stm32f4xx_hal.h"
+#include "stm32f4xx_hal_gpio.h"
 #include "tim.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <stdio.h>
+
 #include "pwm.h"
 #include "max31855.h"
 #include "pid.h"
@@ -37,7 +39,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define MS_READ_FREQ              1000
+#define MS_READ_FREQ              500
 #define MS_SPI_READ_TIMEOUT       2
 /* USER CODE END PD */
 
@@ -63,7 +65,7 @@ pid_t r_pid;
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
-
+extern void initialise_monitor_handles(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -103,12 +105,14 @@ int main(void)
   MX_TIM11_Init();
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
+  initialise_monitor_handles();
+
   uint32_t last_update = 0;
 
-  pid_init(&r_pid, 30.0, 1, 0, 0, 500, DIRECT);
+  pid_init(&r_pid, 50.0, 5.0, 7.0, 0.0, 0.0, 500, DIRECT);
+  pid_set_mode(&r_pid, AUTO_MODE);
   pwm_init(&pwm, htim11.Init.Period);
   HAL_TIM_Base_Start_IT(&htim11);
-  pwm_set_new_duty(&pwm, 50);
   max31855_init(&th_sensor, &hspi1, &cs_pin, MS_SPI_READ_TIMEOUT);
   /* USER CODE END 2 */
 
@@ -116,22 +120,49 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    GPIO_PinState led_state;
-
-    if (pwm_out_ctrl(&pwm, htim11.Instance->CNT))
-      led_state = GPIO_PIN_RESET;
-    else
-     led_state = GPIO_PIN_SET;
-
-    HAL_GPIO_WritePin(Led_GPIO_Port, Led_Pin, led_state);
-
     if (HAL_GetTick() - last_update > MS_READ_FREQ)
     {
+      last_update = HAL_GetTick();
+
       max31855_read(&th_sensor);
+
+      printf("Temperatura letta: %.2f, Termine integrale: %.2f, Uscita: %.2f, SP: %.4f\n", th_sensor.data.tc_temperature, 
+                                      r_pid.pid_calc.i_term, r_pid.output, r_pid.pid_ramp.sp_ramp);
+
       uint16_t status_word = max31855_get_status(&th_sensor);
       uint8_t failed_read_num = max31855_get_failed_read(&th_sensor);
+    
+      if ((status_word & 0x2) || (((status_word >> 5) & 0x1) == true) || (failed_read_num > 4))
+      {
+        pid_set_mode(&r_pid, MAN_MODE);
+        pid_set_output(&r_pid, 0.0);
+      }
+      else
+      {
+        if (r_pid.first_start)
+        {
+          pid_set_init_ramp_val(&r_pid, max31855_get_tcTemperature(&th_sensor));
+          r_pid.first_start = false;
+        } 
+        pid_set_mode(&r_pid, AUTO_MODE);
+      }
 
-      last_update = HAL_GetTick();
+      pid_upd_input(&r_pid, max31855_get_tcTemperature(&th_sensor));
+    }
+
+    pid_compute(&r_pid);
+
+    pwm_set_new_duty(&pwm, pid_get_output(&r_pid));
+
+    if (pwm_out_ctrl(&pwm, htim11.Instance->CNT))
+    {
+      HAL_GPIO_WritePin(Led_GPIO_Port, Led_Pin, GPIO_PIN_RESET);
+      HAL_GPIO_WritePin(r_pin_GPIO_Port, r_pin_Pin, GPIO_PIN_SET);
+    }
+    else
+    {
+      HAL_GPIO_WritePin(Led_GPIO_Port, Led_Pin, GPIO_PIN_SET);
+      HAL_GPIO_WritePin(r_pin_GPIO_Port, r_pin_Pin, GPIO_PIN_RESET);
     }
 
     /* USER CODE END WHILE */
