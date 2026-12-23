@@ -5,13 +5,37 @@
 #define MS_TO_S             1000.0f
 #define MIN_TO_S            60.0f
 
+ /**********************************************************************************
+ * @fn                  - check_limit
+ *
+ * @brief               - Check the limit of a value
+ *
+ * @param[value]        - Pointer to the pid struct
+ * @param[max_val]      - Maximum value limit
+ * @param[min_val]      - Minimum value limit
+ *
+ * @return              - none
+ *
+ * @note                - none
+ **********************************************************************************/
 static void check_limit(float *value, const float max_val, const float min_val)
 {
     if (*value > max_val) *value = max_val;
     else if (*value < min_val) *value = min_val;
 }
 
-static float ramp_generator(pid_t *p)
+ /**********************************************************************************
+ * @fn                  - ramp_generator
+ *
+ * @brief               - Generate the ramp value
+ *
+ * @param[p]            - Pointer to the pid struct
+ *
+ * @return              - none
+ *
+ * @note                - none
+ **********************************************************************************/
+static void ramp_generator(pid_t *p)
 {
     float g_sec = p->pid_ramp.g_min / MIN_TO_S;
 
@@ -22,21 +46,29 @@ static float ramp_generator(pid_t *p)
     else
         p->pid_ramp.sp_ramp = p->pid_param.setpoint;
 }
+
+/*
+   ================================================================================
+                            Init function
+   ================================================================================
+ */
+
 /**********************************************************************************
- * @fn              - pid_init
+ * @fn                      - pid_init
  *
- * @brief           - Initialize pid
+ * @brief                   - Initialize pid
  *
- * @param[in]       - Pointer to the pid struct
- * @param[in]       - Value of the setpoint
- * @param[in]       - Value of kp parameter
- * @param[in]       - Value of ki parameter
- * @param[in]       - Value of kd parameter
- * @param[in]       - Desired sample time
+ * @param[p]                - Pointer to the pid struct
+ * @param[sp]               - Value of the setpoint
+ * @param[ramp_g_min]       - Degree per minute of the ramp
+ * @param[kp]               - Value of kp parameter
+ * @param[ki]               - Value of ki parameter
+ * @param[kd]               - Value of kd parameter
+ * @param[sample_time_ms]   - Desired sample time
  *
- * @return          - Initialization result
+ * @return                  - Initialization result
  *
- * @note            - none
+ * @note                    - none
  **********************************************************************************/
 pid_state_t pid_init(pid_t *p, float sp, float ramp_g_min, float kp, float ki, float kd, uint32_t sample_time_ms, bool direction)
 {
@@ -180,13 +212,27 @@ pid_state_t pid_upd_sample_time(pid_t *p, uint32_t sample_time_ms)
     return IDLE;
 }
 
+/**********************************************************************************
+ * @fn              - pid_upd_input
+ *
+ * @brief           - Update the input value
+ *
+ * @param[in]       - Pointer to the pid struct
+ * @param[in]       - New value
+ * @param[in]       - 
+ * @param[in]       - 
+ *
+ * @return          - none
+ *
+ * @note            - none
+ **********************************************************************************/
 void pid_upd_input(pid_t *p, float value)
 {
     p->input = value;
 }
 
 /**********************************************************************************
- * @fn              - pid_set_output
+ * @fn              - pid_set_output_range
  *
  * @brief           - Set output limit value
  *
@@ -260,13 +306,64 @@ void pid_upd_input(pid_t *p, float value)
 
  }
 
+/**********************************************************************************
+ * @fn              - pid_get_first_start
+ *
+ * @brief           - Read if the pid is started for the first time
+ *
+ * @param[in]       - Pointer to the pid struct
+ * @param[in]       - 
+ * @param[in]       - 
+ * @param[in]       - 
+ *
+ * @return          - State of the bit
+ *
+ * @note            - none
+ **********************************************************************************/
+ bool pid_get_first_start(pid_t *p)
+ {
+    return p->first_start;
+ }
+
+/**********************************************************************************
+ * @fn              - pid_set_first_start
+ *
+ * @brief           - Update the value of the bit
+ *
+ * @param[in]       - Pointer to the pid struct
+ * @param[in]       - New state
+ * @param[in]       - 
+ * @param[in]       - 
+ *
+ * @return          - none
+ *
+ * @note            - none
+ **********************************************************************************/
+ void pid_set_first_start(pid_t *p, bool state)
+ {
+    p->first_start = state;
+ }
+
 /*
    ================================================================================
                             Compute
    ================================================================================
  */
  
-
+/**********************************************************************************
+ * @fn              - pid_compute
+ *
+ * @brief           - PID compute
+ *
+ * @param[in]       - Pointer to the pid struct
+ * @param[in]       - 
+ * @param[in]       - 
+ * @param[in]       - 
+ *
+ * @return          - none
+ *
+ * @note            - none
+ **********************************************************************************/
  void pid_compute(pid_t *p)
  {
     if (p->mode != AUTO_MODE) return;
@@ -303,6 +400,20 @@ void pid_upd_input(pid_t *p, float value)
    ================================================================================
  */
 
+/**********************************************************************************
+ * @fn              - pid_get_output
+ *
+ * @brief           - Get the output of the PID
+ *
+ * @param[in]       - Pointer to the pid struct
+ * @param[in]       - 
+ * @param[in]       - 
+ * @param[in]       - 
+ *
+ * @return          - Output value
+ *
+ * @note            - none
+ **********************************************************************************/
 float pid_get_output(pid_t *p)
 {
     return p->output;

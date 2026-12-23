@@ -64,10 +64,13 @@ void pid_upd_kp(pid_t *p, float kp);
 void pid_upd_ki(pid_t *p, float ki);
 void pid_upd_kd(pid_t *p, float kd);
 void pid_upd_input(pid_t *p, float value);
+
 pid_state_t pid_upd_sample_time(pid_t *p, uint32_t sample_time_ms);
 pid_state_t pid_set_output_range(pid_t *p, float out_min, float out_max);
 void pid_set_mode(pid_t *p, bool mode);
 pid_state_t pid_set_output(pid_t *p, float value);
+bool pid_get_first_start(pid_t *p);
+void pid_set_first_start(pid_t *p, bool state);
 
 // Compute
 void pid_compute(pid_t *p);

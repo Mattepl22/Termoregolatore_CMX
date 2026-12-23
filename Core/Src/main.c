@@ -121,8 +121,11 @@ int main(void)
 
   pid_init(&r_pid, 50.0, 5.0, 7.0, 0.001, 0.0, 500, DIRECT);
   pid_set_mode(&r_pid, AUTO_MODE);
+
   pwm_init(&pwm, htim11.Init.Period);
+
   HAL_TIM_Base_Start_IT(&htim11);
+
   max31855_init(&th_sensor, &hspi1, &cs_pin, MS_SPI_READ_TIMEOUT);
   /* USER CODE END 2 */
 
@@ -167,10 +170,10 @@ int main(void)
     }
     else
     {
-      if (r_pid.first_start)
+      if (pid_get_first_start(&r_pid))
       {
         pid_set_init_ramp_val(&r_pid, max31855_get_tcTemperature(&th_sensor));
-        r_pid.first_start = false;
+        pid_set_first_start(&r_pid, false);
       } 
       pid_set_mode(&r_pid, AUTO_MODE);
     }
