@@ -65,6 +65,10 @@ void Error_Handler(void);
 #define SPI_CS_GPIO_Port GPIOA
 #define r_pin_Pin GPIO_PIN_12
 #define r_pin_GPIO_Port GPIOB
+#define uart_tx_Pin GPIO_PIN_9
+#define uart_tx_GPIO_Port GPIOA
+#define uart_rx_Pin GPIO_PIN_10
+#define uart_rx_GPIO_Port GPIOA
 
 /* USER CODE BEGIN Private defines */
 

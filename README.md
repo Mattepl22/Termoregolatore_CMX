@@ -2,10 +2,7 @@
 
 Regolatore di temperatura per un piccolo forno di cottura, basato su microcontrollore STM32F411. Il dispositivo legge la temperatura con una termocoppia e comanda una resistenza tramite relè statico (SSR) con un'uscita a tempo proporzionale.
 
-Può lavorare in due modi:
-
-- **locale**: esegue da solo un profilo di cottura a rampa e mantenimento salvato al suo interno;
-- **remoto**: riceve il setpoint da un PLC via **Modbus RTU su RS-485**.
+Oggi lavora in **locale**: porta la temperatura al setpoint con una rampa e poi la mantiene con un PID. Setpoint, rampa e guadagni sono impostati nel codice. Il funzionamento **remoto**, con il setpoint ricevuto da un PLC via Modbus RTU su RS-485, è in previsione.
 
 ---
 
@@ -15,8 +12,11 @@ Può lavorare in due modi:
 |---|---|---|
 | 1 | Uscita a tempo proporzionale (GPIO + timer) | ✅ Completata |
 | 2 | Lettura termocoppia con MAX31855 (SPI) e diagnostica sonda | ✅ Completata |
-| 3 | Regolazione PID con anti-windup e profilo rampa/mantenimento | ⏳ Prossima |
-| 4 | Modbus RTU slave su USART + RS-485 | Da fare |
+| 3 | Regolazione PID con anti-windup e rampa sul setpoint | ✅ In funzione, taratura da affinare |
+| 4 | Log e comandi via UART | In previsione |
+| 5 | Salvataggio dei parametri in flash | In previsione |
+| 6 | Watchdog | In previsione |
+| 7 | Modbus RTU slave su RS-485 | In previsione |
 
 ---
 
@@ -26,10 +26,14 @@ Può lavorare in due modi:
 |---|---|
 | Scheda | WeAct "Black Pill" con STM32F411CEU6 (Cortex-M4F, 512 KB flash, 128 KB RAM) |
 | Clock | HSE 25 MHz → PLL → SYSCLK 96 MHz |
-| Uscita (Fase 1) | LED di bordo su PC13, attivo basso |
-| Sensore (Fase 2) | Modulo MAX31855K + termocoppia tipo K su SPI1: SCK PA5, MISO PA6, CS PA4 (GPIO) |
+| Uscita | PB12, attivo alto, verso l'SSR; il LED di bordo su PC13 (attivo basso) ne ripete lo stato |
+| Comando SSR | Transistor NPN S8050 lato basso: 1 kΩ in base, pull-down da 10 kΩ, ingresso dell'SSR alimentato a 5 V |
+| Potenza | SSR-40 DD, cartuccia riscaldante 24 V 70 W alimentata a 20 V (circa 49 W) |
+| Banco di prova | Blocchetto riscaldante V6 con cartuccia e termocoppia |
+| Sensore | Modulo MAX31855K + termocoppia tipo K su SPI1: SCK PA5, MISO PA6, CS PA4 (GPIO) |
+| Pulsante | PA0 verso GND, con pull-up interno: abilita e disabilita la regolazione |
 | Programmazione/debug | ST-Link via SWD |
-| Previsti | SSR, resistenza 12 V, transceiver RS-485 |
+| In previsione | Transceiver RS-485 |
 
 Il progetto usa solo bassa tensione.
 
@@ -38,6 +42,7 @@ Il progetto usa solo bassa tensione.
 - STM32CubeMX 6.18 con firmware package STM32Cube FW_F4 V1.28.3 (driver HAL)
 - Build con CMake + Ninja e toolchain `arm-none-eabi-gcc`
 - VS Code con l'estensione STM32 di ST, debug con ST-Link GDB server
+- `printf` in semihosting per seguire le prove dalla console di debug
 - Sviluppo su Linux
 
 ## Architettura
@@ -46,17 +51,17 @@ Il codice è diviso in due livelli:
 
 ```
 Termoregolatore_CMX/
-├── Core/          Codice generato da CubeMX: clock, GPIO, TIM11, SPI1, interrupt
+├── Core/          Codice generato da CubeMX: clock, GPIO, TIM11, SPI1, USART1, DMA, interrupt
 ├── Drivers/       HAL ST e CMSIS
 ├── App/
 │   ├── Inc/       Interfacce dei moduli applicativi
-│   └── Src/       Moduli applicativi (pwm.c, max31855.c)
+│   └── Src/       Moduli applicativi (pwm.c, max31855.c, pid.c, utilities.c)
 ├── CMakeLists.txt
 └── Termoregolatore_CMX.ioc   Configurazione CubeMX
 ```
 
 - **Core** contiene solo configurazione hardware generata da CubeMX. Il codice applicativo sta esclusivamente nei blocchi `USER CODE`, così il progetto si può rigenerare senza perdere modifiche.
-- **App** contiene la logica applicativa. I moduli **non dipendono dall'hardware**: ricevono i dati in ingresso (per esempio il valore del contatore) e restituiscono decisioni. Il collegamento con le periferiche avviene in `main.c` e negli interrupt handler. Fa eccezione il driver del MAX31855, che usa direttamente la HAL per SPI e GPIO: anche lì però l'accesso all'hardware è isolato in un solo punto, e la logica (decodifica e stato) sta in funzioni separate che ricevono i dati come parametri.
+- **App** contiene la logica applicativa. I moduli **non accedono direttamente alle periferiche**: ricevono i dati in ingresso (per esempio il valore del contatore) e restituiscono decisioni. Il collegamento con le periferiche avviene in `main.c` e negli interrupt handler. `pid.c` e `utilities.c` usano della HAL solo il tempo di sistema (`HAL_GetTick`). Fa eccezione il driver del MAX31855, che usa direttamente la HAL per SPI e GPIO: anche lì però l'accesso all'hardware è isolato in un solo punto, e la logica (decodifica e stato) sta in funzioni separate che ricevono i dati come parametri.
 
 ---
 
@@ -75,7 +80,7 @@ Potenza 30 %, ciclo 10 s
      |<------- 10 s ------>|
 ```
 
-In pratica è una PWM molto lenta, con periodo di secondi invece che di microsecondi. In questa fase l'uscita pilota il LED di bordo al posto dell'SSR e la potenza è un valore fisso nel codice. Nella Fase 3 la fornirà il PID.
+In pratica è una PWM molto lenta, con periodo di secondi invece che di microsecondi. La fase è stata sviluppata e verificata con un ciclo di 10 s, il LED di bordo al posto dell'SSR e una potenza fissa nel codice. Dalla Fase 3 la potenza la fornisce il PID, l'uscita pilota l'SSR e il ciclo è di 100 ms.
 
 ### Requisiti
 
@@ -100,7 +105,7 @@ In pratica è una PWM molto lenta, con periodo di secondi invece che di microsec
 
 L'interrupt di update del timer, cioè l'overflow che segna l'inizio di un nuovo ciclo, copia il valore richiesto in quello attivo. Così una variazione di potenza non tronca mai un ciclo in corso. Il principio è lo stesso dei registri con preload di un timer, o dell'immagine di processo di un PLC.
 
-**Avvio sicuro.** Il pin parte configurato a livello alto (LED attivo basso, quindi spento) e il duty attivo iniziale è 0 %. Il primo ciclo dopo l'avvio è quindi sempre spento e la potenza richiesta entra in vigore dal ciclo successivo. È voluto: un regolatore di potenza non deve accendere il carico prima che il sistema sia completamente inizializzato.
+**Avvio sicuro.** Il pin dell'SSR parte a livello basso e quello del LED a livello alto (attivo basso), quindi entrambi spenti, e il duty attivo iniziale è 0 %. Il primo ciclo dopo l'avvio è quindi sempre spento e la potenza richiesta entra in vigore dal ciclo successivo. È voluto: un regolatore di potenza non deve accendere il carico prima che il sistema sia completamente inizializzato.
 
 **Confronto agli estremi.** L'uscita si spegne quando il contatore è maggiore o uguale ai tick di ON (`>=`). Con questo confronto gli estremi sono esatti: allo 0 % l'uscita non si accende nemmeno per un conteggio, al 100 % resta accesa per tutto il ciclo senza buchi.
 
@@ -112,11 +117,11 @@ TIM11 è collegato ad APB2. Con prescaler APB2 = 1 il timer riceve 96 MHz.
 
 | Parametro | Valore | Risultato |
 |---|---|---|
-| PSC | 47999 | 96 MHz / 48000 = 2 kHz → 1 conteggio ogni 0,5 ms |
-| ARR | 19999 | 20000 conteggi → ciclo di 10 s |
-| Risoluzione della potenza | 1 % | 200 conteggi = 100 ms |
+| PSC | 959 | 96 MHz / 960 = 100 kHz → 1 conteggio ogni 10 µs |
+| ARR | 9999 | 10000 conteggi → ciclo di 100 ms |
+| Risoluzione della potenza | 1 % | 100 conteggi = 1 ms |
 
-TIM11 è un timer a 16 bit, quindi PSC e ARR devono stare entro 65535. Questi valori lasciano margine anche per cicli più lunghi.
+TIM11 è un timer a 16 bit, quindi PSC e ARR devono stare entro 65535. Nella Fase 1 i valori erano PSC 47999 e ARR 19999, per un ciclo di 10 s.
 
 ### Interfaccia del modulo PWM
 
@@ -134,20 +139,22 @@ Avvio
  └─ HAL_Init → clock 96 MHz → GPIO (uscita spenta) → TIM11
  └─ pwm_init (duty attivo 0 %)
  └─ avvio timer con interrupt di update
- └─ pwm_set_new_duty (es. 30 %)
 
 Ciclo principale (non bloccante)
+ └─ pwm_set_new_duty con l'uscita del PID
  └─ legge il contatore di TIM11
  └─ pwm_out_ctrl → stato dell'uscita
  └─ scrive il pin
 
-Interrupt di update di TIM11 (ogni 10 s)
+Interrupt di update di TIM11 (ogni 100 ms)
  └─ pwm_update_duty → il nuovo duty diventa attivo
 ```
 
 L'istanza PWM è condivisa tra ciclo principale e interrupt, quindi è dichiarata `volatile`.
 
 ### Verifica
+
+Prove eseguite nella Fase 1, con ciclo di 10 s e LED di bordo.
 
 | # | Criterio | Metodo | Esito |
 |---|---|---|---|
@@ -167,7 +174,7 @@ L'istanza PWM è condivisa tra ciclo principale e interrupt, quindi è dichiarat
 
 ### Limiti noti
 
-- Verifica eseguita sul LED di bordo; il collaudo con SSR e resistenza avverrà con l'hardware della Fase 3.
+- Le prove della tabella sono state fatte sul LED di bordo. L'uscita è poi stata usata con SSR e resistenza nella Fase 3.
 - Senza oscilloscopio o analizzatore logico, la precisione dei tempi è stata verificata con cronometro e debugger, non con una misura strumentale.
 
 ---
@@ -178,7 +185,7 @@ L'istanza PWM è condivisa tra ciclo principale e interrupt, quindi è dichiarat
 
 Leggere la temperatura della termocoppia tramite il convertitore MAX31855K, rilevare i guasti della sonda e renderli disponibili al resto del firmware in una forma semplice da interrogare. Il MAX31855 compensa il giunto freddo e converte il segnale sul chip: il microcontrollore deve solo leggere un frame da 32 bit via SPI e decodificarlo.
 
-Lo scopo della fase è verificare la comunicazione con il sensore e ottenere valori plausibili. Le reazioni ai guasti (spegnimento dell'uscita, ripartenza con Start) arriveranno con la regolazione, nella Fase 3.
+Lo scopo della fase è verificare la comunicazione con il sensore e ottenere valori plausibili. Le reazioni ai guasti (spegnimento dell'uscita, ripartenza con il pulsante) fanno parte della regolazione, nella Fase 3.
 
 ### Requisiti
 
@@ -225,9 +232,9 @@ Così le regole su come si forma lo stato stanno in un posto solo, e decodifica 
 
 Con un errore SPI (bit 3 o 4) i bit della sonda non sono affidabili: il frame non è stato letto, quindi il loro contenuto è irrilevante. Chi legge la word deve controllare prima i bit della comunicazione.
 
-**Lettura fallita.** Resta l'ultima temperatura valida e si incrementa un contatore di letture fallite **consecutive**, che si azzera alla prima lettura buona. Lo stato si ripristina da solo alla prima lettura corretta: il blocco dell'uscita fino alla pressione di Start sarà gestito dalla regolazione, non dal driver.
+**Lettura fallita.** Resta l'ultima temperatura valida e si incrementa un contatore di letture fallite **consecutive**, che si azzera alla prima lettura buona. Anche i bit di errore e di timeout SPI si azzerano alla prima lettura corretta. I bit di guasto della sonda invece, una volta accesi, restano a 1 fino al riavvio della scheda. Lo spegnimento dell'uscita è gestito dalla regolazione, non dal driver.
 
-**Campionamento.** La frequenza di lettura la decide l'applicazione (oggi una lettura al secondo nel `main`). Il driver impone solo i vincoli del datasheet: attesa di 200 ms dopo l'accensione (stato POWER_UP) e almeno 100 ms tra due letture. I tempi si confrontano con `HAL_GetTick() - t_last_read`, che resta corretto anche quando il contatore dei millisecondi torna a zero.
+**Campionamento.** La frequenza di lettura la decide l'applicazione (oggi una lettura ogni 500 ms nel `main`). Il driver impone solo i vincoli del datasheet: attesa di 200 ms dopo l'accensione (stato POWER_UP) e almeno 100 ms tra due letture. I tempi si confrontano con `HAL_GetTick() - t_last_read`, che resta corretto anche quando il contatore dei millisecondi torna a zero.
 
 **Timeout SPI di 2 ms.** A 3 MHz i 32 bit richiedono circa 10,7 µs. Il timeout della HAL però si conta in tick da 1 ms: la funzione salva il tick di partenza e dichiara il timeout quando la differenza raggiunge il valore impostato. Se il tick scatta subito dopo l'inizio della chiamata, con un timeout di 1 ms il trasferimento potrebbe avere solo pochi microsecondi reali. Con 2 ms il tempo reale garantito è almeno 1 ms.
 
@@ -252,7 +259,7 @@ Avvio
  └─ max31855_init (stato POWER_UP)
 
 Ciclo principale (non bloccante)
- └─ ogni MS_READ_FREQ ms (oggi 1 s)
+ └─ ogni MS_READ_FREQ ms (oggi 500 ms)
      └─ max31855_read
          ├─ POWER_UP e meno di 200 ms dall'avvio → esce subito
          ├─ meno di 100 ms dall'ultima lettura → nessun trasferimento
@@ -283,11 +290,106 @@ Ciclo principale (non bloccante)
 
 ---
 
-## Fasi successive
+## Fase 3 — Regolazione PID
 
-**Fase 3 — Regolazione.** PID con anti-windup e profilo di cottura a rampa e mantenimento, provato prima contro un modello simulato del forno.
+### Obiettivo
 
-**Fase 4 — Comunicazione.** Modbus RTU slave su USART e RS-485, realizzato con una libreria esistente, verificato con un master simulato da PC (mbpoll, pymodbus).
+Portare il blocchetto alla temperatura impostata e mantenerla, dosando la potenza con l'uscita a tempo proporzionale della Fase 1 a partire dalla temperatura letta nella Fase 2. Il sistema può solo scaldare: non c'è raffreddamento attivo, quindi una sovraelongazione si smaltisce lentamente.
+
+### Scelte di progetto
+
+**PID con tempo di campionamento fisso.** Il modulo è scritto a partire dalla versione finale della serie *Improving the Beginner's PID* di Brett Beauregard. Il calcolo avviene ogni 500 ms e i guadagni Ki e Kd vengono riportati al tempo di campionamento all'inizializzazione. L'uscita va da 0 a 100 % ed è direttamente il duty della PWM.
+
+**Anti-windup.** Il termine integrale è limitato allo stesso intervallo dell'uscita (0–100 %), così non accumula oltre quello che l'attuatore può dare.
+
+**Rampa sul setpoint.** Il PID non insegue subito il setpoint finale, ma un setpoint interno che sale a velocità costante (°C/min) e poi resta fermo per il mantenimento. Alla prima abilitazione dopo l'avvio la rampa parte dalla temperatura misurata. La rampa vale solo in salita: se il setpoint è più basso del valore raggiunto, viene applicato subito.
+
+**Automatico e manuale.** In manuale il PID non calcola e l'uscita è forzata a 0. Al ritorno in automatico l'integrale riparte dal valore dell'uscita, cioè da 0.
+
+**Abilitazione con il pulsante.** All'avvio la regolazione è disabilitata. Il pulsante su PA0 la abilita e la disabilita: durante la taratura permette di scaricare il firmware, seguire la temperatura e far partire ogni prova dallo stesso punto.
+
+**Spegnimento sui guasti.** A ogni lettura il `main` disabilita la regolazione e porta l'uscita a 0 se il modulo sensore non è pronto, se è attivo il bit di guasto della sonda o se ci sono più di 4 letture SPI fallite consecutive. La regolazione non riparte da sola.
+
+### Parametri attuali
+
+| Parametro | Valore |
+|---|---|
+| Setpoint | 50 °C |
+| Rampa | 5 °C/min |
+| Kp | 7,0 |
+| Ki | 0,001 |
+| Kd | 0 (termine derivativo non usato) |
+| Tempo di campionamento | 500 ms |
+
+### Interfaccia del modulo PID
+
+| Funzione | Ruolo |
+|---|---|
+| `pid_init` | Inizializza l'istanza con setpoint, rampa, guadagni, tempo di campionamento e verso dell'azione; parte in manuale |
+| `pid_set_init_ramp_val` | Imposta il valore di partenza della rampa |
+| `pid_upd_input` | Aggiorna la temperatura misurata |
+| `pid_upd_kp`, `pid_upd_ki`, `pid_upd_kd` | Aggiornano i guadagni |
+| `pid_upd_sample_time` | Cambia il tempo di campionamento e adatta Ki e Kd |
+| `pid_set_output_range` | Imposta i limiti dell'uscita e dell'integrale |
+| `pid_set_mode` | Passa da automatico a manuale e viceversa |
+| `pid_set_output` | Imposta l'uscita, solo in manuale |
+| `pid_get_first_start`, `pid_set_first_start` | Leggono e scrivono il flag di prima abilitazione |
+| `pid_compute` | Se è passato il tempo di campionamento, aggiorna la rampa e calcola l'uscita |
+| `pid_get_output` | Restituisce l'uscita in % |
+
+### Flusso di esecuzione
+
+```
+Ciclo principale (non bloccante)
+ └─ ogni 200 ms: lettura del pulsante → abilita/disabilita
+ └─ ogni 500 ms: lettura del sensore
+     ├─ guasto → regolazione disabilitata
+     └─ lettura valida → pid_upd_input
+ └─ disabilitata → manuale, uscita 0 %
+    abilitata    → automatico (alla prima abilitazione la rampa parte dalla temperatura misurata)
+ └─ pid_compute (calcola ogni 500 ms)
+ └─ pwm_set_new_duty → pwm_out_ctrl → PB12 e LED
+```
+
+### Verifica
+
+Prove sul blocchetto riscaldante, all'aria aperta, seguite dalla console di debug.
+
+| # | Prova | Risultato |
+|---|---|---|
+| 1 | Setpoint 30 °C, senza rampa (Kp 5, Ki 0,1) | Al primo riscaldamento la temperatura arriva a 50–60 °C, poi oscilla di 2–5 °C |
+| 2 | Con la rampa, salto di circa 10 °C | Oscillazione tra 0,5 e 0,75 °C, anche al primo riscaldamento |
+| 3 | Setpoint 50 °C, rampa 3 °C/min, Kp 5, Ki 0,05 | Dopo il setpoint scende fino a 46 °C |
+| 4 | Setpoint 50 °C, rampa 3 °C/min, Kp 2,5, Ki 0,01 | Massimo circa 53 °C, minimo circa 45 °C |
+
+L'obiettivo di taratura è restare entro ±3 °C a regime, con una sovraelongazione contenuta. La taratura attuale è considerata sufficiente per proseguire e verrà affinata quando la UART permetterà di cambiare i parametri senza riscaricare il firmware.
+
+### Problemi incontrati e soluzioni
+
+- **L'SSR non conduceva.** Con il comando a 3,3 V il LED dell'SSR si accendeva, ma l'uscita restava aperta. Risolto portando l'ingresso a 5 V con un transistor NPN lato basso pilotato da PB12.
+- **Forte sovraelongazione al primo riscaldamento.** La temperatura continuava a salire con l'uscita già a 0, per il calore accumulato nella cartuccia. Risolto con la rampa sul setpoint.
+- **Programma bloccato con `printf`.** In semihosting ogni stampa ferma la CPU finché il PC non risponde. Una stampa a ogni giro del ciclo principale lo bloccava: ora si stampa solo insieme alla lettura del sensore, ogni 500 ms.
+
+### Limiti noti
+
+- La taratura è da affinare e i risultati con i parametri attuali non sono ancora riportati qui.
+- La rampa porta a un solo setpoint: non c'è un profilo a più passi con tempi di mantenimento.
+- Setpoint, rampa e guadagni si cambiano solo nel codice.
+- Il firmware usa il semihosting, quindi va avviato con il debugger collegato.
+- La sicurezza è solo software: se il programma si blocca con l'uscita accesa, la resistenza resta alimentata. Il banco va usato solo in presenza.
+
+---
+
+## In previsione
+
+Il progetto è in pausa e riprenderà da queste parti, non ancora realizzate.
+
+| Parte | Contenuto | Stato |
+|---|---|---|
+| **UART** | Log continuo verso il PC (trasmissione in DMA) e comandi per cambiare i parametri al volo (ricezione a interrupt). USART1 è già configurata in CubeMX su PA9/PA10, il codice applicativo non è ancora scritto | In previsione |
+| **Flash** | Salvataggio dei parametri nella flash interna, per mantenerli allo spegnimento | In previsione |
+| **Watchdog** | Riavvio automatico se il programma si blocca | In previsione |
+| **Modbus RTU** | Slave su RS-485 per ricevere il setpoint da un PLC, realizzato con una libreria esistente e verificato con un master simulato da PC | In previsione |
 
 ---
 
@@ -296,5 +398,6 @@ Ciclo principale (non bloccante)
 - ST RM0383 — Reference manual STM32F411xC/E (RCC, timer TIM9–TIM11, SPI, Debug support)
 - ST UM1725 — Description of STM32F4 HAL and low-layer drivers
 - Datasheet STM32F411xC/E
+- Brett Beauregard — *Improving the Beginner's PID* (brettbeauregard.com, 2011)
 - Omega — Principio del controllo a tempo proporzionale
 - Analog Devices — Datasheet MAX31855
