@@ -378,7 +378,7 @@ void pid_upd_input(pid_t *p, float value)
         p->pid_calc.i_term += (p->pid_param.ki * error);
         
         check_limit(&p->pid_calc.i_term, p->pid_param.out_max, p->pid_param.out_min);
-        float deriv_in = (error - p->pid_calc.last_in);
+        float deriv_in = (p->input - p->pid_calc.last_in);
 
         // Calcolo l'output
         float p_value = p->pid_param.kp * error;
